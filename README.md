@@ -29,7 +29,7 @@ Press **Voice** (or the V key) and say the edit in Taglish or English. AI cursor
 - "Add title Merry Christmas at the start"
 - "Hinaan yung music tapos i-download mo na"
 
-"Download" exports the video and saves it by itself. If one step was not understood, it does not export, so you can fix it first. Ctrl+Z undoes a voice edit. Your voice is turned into text on your own computer and the recording is deleted right after.
+"G na yan" or "download" exports the video and saves it by itself. If one step was not understood, it does not export, so you can fix it first. Ctrl+Z undoes a voice edit. Your voice is turned into text on your own computer and the recording is deleted right after.
 
 It knows transitions, filters, captions, titles, music, sound effects, volume, speed, split, delete, duplicate, zoom, aspect ratio, undo, play and "open <edit name>". For bigger requests, use Claude Code (below).
 
@@ -48,6 +48,7 @@ python adstudio.py edits collagen       list finished edits (the word is optiona
 python adstudio.py open <ID>            open one on the timeline
 python adstudio.py open my-edit.json    open an edit from another engine
 python adstudio.py changes              what you revised since opening it
+python adstudio.py export               export the open timeline and save it
 python adstudio.py tool get_project     read the open timeline
 ```
 

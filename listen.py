@@ -14,7 +14,7 @@ from worker import pick_model, vedit
 # spelling hints: the words people use to command an editor, in Taglish
 HINT = ("Lagyan mo ng transition, whip, glitch, zoom in. Tanggalin mo yung pangalawang clip. Laksan mo yung music. Hinaan mo. "
         "Gawing yellow yung captions. Lakihan mo yung captions. Pabilisin mo. Hatiin mo dito. Mag-add ka ng title. Tapos i-download mo na. "
-        "Undo mo yan. Lagyan mo ng whoosh dito. Export 1080p. Gawing 16:9.")
+        "Okay, G na yan. Undo mo yan. Lagyan mo ng whoosh dito. Export 1080p. Gawing 16:9.")
 
 
 def main():

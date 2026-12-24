@@ -180,6 +180,8 @@ function changes(){if(!P.edit)throw new Error("Open an edit from My edits first"
 
 /* ---------- Claude Code edits the open timeline ---------- */
 const EXTRA={open_edit:a=>openEdit(String(a.key)),changes,get_project:()=>projectSummary(),toggle_cut:a=>toggleCut(+a.index),undo:()=>{undo();return{ok:true}},
+  export:async a=>{const b=$("#exportBtn").getBoundingClientRect();crew.to("claude",b.left+b.width/2,b.top+b.height/2,"export");await wait(700);openExport();if($("#exportModal").hidden)throw new Error("There is nothing to export yet");
+    exportRes=+a.quality===720?720:1080;window.lastExportId=null;await startExport();if(!window.lastExportId)throw new Error("The export was stopped");return{ok:true,name:lastExport.fname,export:window.lastExportId}},
   seek:a=>{pause();seek(+a.time);return{ok:true,time:T}},
   frame:async a=>{const t=+a.time;pause();seek(t);const end=performance.now()+6000,on=P.items.filter(i=>i.kind==="video"&&!i.off&&t>=i.start&&t<i.start+i.dur);while(on.some(i=>!srcFor(i)||srcFor(i).seeking)&&performance.now()<end)await wait(80);const b=await frameAt(t);const u=new Uint8Array(await b.arrayBuffer());let s="";for(const x of u)s+=String.fromCharCode(x);return{jpeg_base64:btoa(s)}}};
 async function onCommand(c){let out;
@@ -221,7 +223,7 @@ async function exactExport(){
     const items=loud.map(i=>{const nx=order[order.indexOf(i)+1];return{file:"m"+ids.indexOf(i.mediaId),trimIn:i.trimIn,dur:i.dur,speed:i.speed,start:i.start,volume:i.volume,curve:i.duck<1?Array.from({length:Math.ceil(i.dur*50)+1},(_,n)=>+duckGain(i,i.start+n*.02).toFixed(3)):null,fadeIn:i.fadeIn,fadeOut:i.fadeOut,joinIn:joined.has(i.id),joinOut:i.lane==="main"&&!!nx&&joined.has(nx.id)}});
     await post(`/${id}/items.json`,JSON.stringify({fps:FPS,total:n/FPS,items}));
     const out=await (await fetch(`/api/export/${id}/out.mp4`)).blob();if(!exporting)return;
-    exporting=false;recMime="video/mp4";recChunks=[out];onRecStop();saveVideo($("#saveVideo"));
+    exporting=false;recMime="video/mp4";recChunks=[out];onRecStop();window.lastExportId=id;saveVideo($("#saveVideo"));
   }catch(e){if(exporting){exporting=false;$("#exportCard").innerHTML=`<h2>Export stopped</h2><p class="note">${esc(e.message||String(e))}. Your timeline is safe.</p><button class="btn" id="closeExport">Close</button>`}}
   finally{exporting=false;try{enc.close()}catch(e){}seek(keep)}}
 startExport=exactExport;window.openEditByKey=openEdit;

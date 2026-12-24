@@ -8,6 +8,8 @@ const ORD=[/\b(first|1st|una|unang)\b/,/\b(second|2nd|pangalawa|pangalawang|ikal
 const PAIR_ALIAS={whip:"whip","light leak":"lightleak","cross zoom":"crosszoom","zoom in":"zoomin","zoom out":"zoomout",pixel:"pixelize","fade to black":"dip","dip to black":"dip",iris:"circle",crossfade:"fade"};
 const FILTER_ALIAS={"black and white":"bw","black & white":"bw",cinematic:"cine",sepia:"vintage",luma:"vintage"};
 const ADD=/\b(add|mag-?add|i-?add|lagyan|maglagay|ilagay|dagdagan|magdagdag|put|insert|gawan|place)\b/,DEL=/\b(delete|i-?delete|remove|i-?remove|tanggalin|alisin|burahin|cut out|erase)\b/;
+/* "g na yan" = approved: export and download. Only when it is the whole step, so "ok na yan yung captions" does nothing. */
+const GO=/^ (?:(?:(?:okay|ok|oks|sige|oo|yes|ayan|ayos|bro|bre) )*(?:g|gi|gee|ji|god|gun|gan|go|game|gora|okay|ok|oks|approved?|goods?|pasado) ?(?:na|nayan|natoh?)(?: (?:na|yan|iyan|to|ito|toh|bro|bre|po|sya|siya))* )+$|^ (?:sige |okay |ok )?(?:gina ?yan|jina ?yan|ginayan) (?:bro )?$/;
 /* words the speech model often mishears */
 const norm=s=>" "+s.toLowerCase().replace(/^\s*(i-?)?(ando|andu|undu|and do)\b/,"undo").replace(/\b(ng|a|nang) (wish|woosh|wush|wuss|swoosh)\b/g,"$1 whoosh").replace(/[“”"]/g,"").replace(/[,.!?;]+(?=\s|$)/g," ").replace(/\s+/g," ").trim()+" ";
 const open=l=>!trk(l).lock;
@@ -29,9 +31,10 @@ const longest=(s,names)=>names.filter(n=>s.includes(" "+n)).sort((a,b)=>b.length
 
 /* one short sentence -> {who, say, go}. ctx.topic remembers what "it" is ("make captions yellow, then bigger") */
 function understand(raw,ctx){const s=norm(raw),add=ADD.test(s),del=DEL.test(s);
-  if(/\b(don'?t|do not|huwag|wag|never)\b/.test(s.replace(/’/g,"'")))return{free:true,skip:true,go:()=>{}};
+  if(/\b(don'?t|do not|huwag|wag|never|hindi pa|di pa|not yet)\b/.test(s.replace(/’/g,"'")))return{free:true,skip:true,go:()=>{}};
   if(/\b(redo|i-?redo)\b/.test(s))return{who:"ai",say:"redo",free:true,go:redo};
   if(/\b(undo|i-?undo|bawiin|ibalik)\b/.test(s))return{who:"ai",say:"undo",free:true,go:()=>{if(!undoSt.length)throw new Error("Nothing to undo");undo()}};
+  if(GO.test(s))return{download:1080};
   if(/\b(download|i-?download|mag-?download|export|i-?export|render|i-?render|i-?save|save)\b/.test(s))return{download:/\b(720|seven twenty)/.test(s)?720:1080};
   const o=s.match(/\b(?:open|buksan|i-?open)\b(?: mo)?(?: na)?(?: yung| ang| the)? (.+)/);if(o)return{who:"ai",say:"opening",free:true,go:()=>openByName(o[1].trim())};
   const asp=/16 ?[:x] ?9|sixteen nine|youtube|landscape|pahiga/.test(s)&&!/shorts/.test(s)?"16:9":/9 ?[:x] ?16|nine sixteen|tiktok|reels?\b|shorts|vertical|patayo/.test(s)?"9:16":/1 ?: ?1\b|square/.test(s)?"1:1":/4 ?: ?5|four five/.test(s)?"4:5":null;

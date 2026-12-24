@@ -4,6 +4,7 @@
   python adstudio.py edits [word]        list the finished automated edits
   python adstudio.py open startnow2      open one on the timeline (ID, or a .json file)
   python adstudio.py changes             what was revised since it was opened
+  python adstudio.py export              export the open timeline and save it
   python adstudio.py tool get_project    read the open timeline   (for Claude Code)
   python adstudio.py tool add_text '{"text":"Hi","start":0,"duration":2}'
 
@@ -388,7 +389,10 @@ class Handler(BaseHTTPRequestHandler):
         answers[id_] = q
         try:
             tab.put({"id": id_, "tool": d.get("tool"), "args": d.get("args") or {}})
-            ans = q.get(timeout=180 if slow else 30)
+            ans = q.get(timeout=1200 if d.get("tool") == "export" else 180 if slow else 30)
+            done = (ans.get("result") or {}).get("export") if d.get("tool") == "export" else None
+            if done and re.fullmatch(r"[0-9a-f]{12}", str(done)):
+                ans["result"]["file"] = os.path.join(JOBS, "export_" + ans["result"].pop("export"), "out.mp4")
             self.reply(200 if "result" in ans else 400, {k: ans[k] for k in ("result", "error") if k in ans})
         except queue.Empty:
             self.reply(504, {"error": "the editor did not answer"})
@@ -401,7 +405,7 @@ def tool(name, args):
                                  json.dumps({"tool": name, "args": json.loads(args)}).encode(),
                                  {"Content-Type": "application/json", "X-AdStudio": "1"})
     try:
-        with urllib.request.urlopen(req, timeout=240) as r:
+        with urllib.request.urlopen(req, timeout=1300) as r:
             print(json.dumps(json.load(r)["result"], ensure_ascii=False, indent=1))
     except urllib.error.HTTPError as e:
         sys.exit("error: " + json.load(e).get("error", str(e)))
@@ -412,6 +416,8 @@ def tool(name, args):
 def shortcut(what, arg):
     if what == "changes":
         return tool("changes", "{}")
+    if what == "export":
+        return tool("export", json.dumps({"quality": 720 if "720" in arg else 1080}))
     if what == "open" and arg.endswith(".json"):
         return tool("open_edit", json.dumps({"path": os.path.abspath(arg)}))
     root = studio()
@@ -434,7 +440,7 @@ def main():
         # "-" reads the JSON from stdin (easier quoting on Windows)
         raw = sys.argv[3] if len(sys.argv) > 3 else "{}"
         return tool(sys.argv[2], sys.stdin.read() if raw == "-" else raw)
-    if len(sys.argv) > 1 and sys.argv[1] in ("edits", "open", "changes"):
+    if len(sys.argv) > 1 and sys.argv[1] in ("edits", "open", "changes", "export"):
         return shortcut(sys.argv[1], " ".join(sys.argv[2:]))
     if not shutil.which("ffmpeg"):
         sys.exit("FFmpeg is missing. Install it with: winget install Gyan.FFmpeg")
