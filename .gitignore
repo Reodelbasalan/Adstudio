@@ -2,3 +2,5 @@ jobs/
 __pycache__/
 *.pyc
 studio.json
+brands.json
+fonts/

@@ -185,6 +185,10 @@ const EXTRA={open_edit:a=>openEdit(String(a.key)),changes,get_project:()=>projec
   export:async a=>{const b=$("#exportBtn").getBoundingClientRect();crew.to("claude",b.left+b.width/2,b.top+b.height/2,"export");await wait(700);openExport();if($("#exportModal").hidden)throw new Error("There is nothing to export yet");
     exportRes=+a.quality===720?720:1080;window.lastExportId=null;await startExport();if(!window.lastExportId)throw new Error("The export was stopped");return{ok:true,name:lastExport.fname,export:window.lastExportId}},
   copy_style:async a=>({copied:await styler.apply(a.style)}),
+  check_ad:async()=>({problems:(await ads.check()).map(f=>({level:f.level,time:+f.t.toFixed(2),text:f.text,id:f.id}))}),
+  list_brands:()=>ads.brands().map(b=>b.name),
+  apply_brand:async a=>{const b=ads.brands().find(b=>b.name.toLowerCase()===String(a.name||"").toLowerCase());if(!b)throw new Error("No brand with that name. Saved: "+(ads.brands().map(b=>b.name).join(", ")||"none"));return{added:await ads.applyBrand(b)}},
+  export_versions:async a=>{const rs=(a.hooks||[]).map(h=>({text:String(h),clip:""}));return{videos:await ads.exportAll({rows:rs.length?rs:undefined,sizes:a.sizes,quality:a.quality})}},
   seek:a=>{pause();seek(+a.time);return{ok:true,time:T}},
   frame:async a=>{const t=+a.time;pause();seek(t);const end=performance.now()+6000,on=P.items.filter(i=>i.kind==="video"&&!i.off&&t>=i.start&&t<i.start+i.dur);const fd=()=>P.full&&design.runAt(t)&&design.player(design.runAt(t));while((fd()?fd().readyState<2||fd().seeking:on.some(i=>!srcFor(i)||srcFor(i).seeking))&&performance.now()<end)await wait(80);const b=await frameAt(t);const u=new Uint8Array(await b.arrayBuffer());let s="";for(const x of u)s+=String.fromCharCode(x);return{jpeg_base64:btoa(s)}}};
 async function onCommand(c){let out;
@@ -203,11 +207,11 @@ async function exactExport(){
   const [W,Hh]=canvasSize(exportRes),cfg={codec:"avc1.640028",width:W,height:Hh,bitrate:exportRes>=1080?8e6:5e6,framerate:FPS,avc:{format:"annexb"}};
   if(!window.adstudioLocal||!window.VideoEncoder||!(await VideoEncoder.isConfigSupported(cfg).catch(()=>({}))).supported)return screenExport();
   pause();sel=null;renderTimeline();renderProps();const tot=total(),n=Math.max(1,Math.round(tot*FPS)),keep=T;let err=null;const parts=[];
-  $("#exportCard").innerHTML=`<h2>Exporting</h2><div class="bar"><i id="exBar2"></i></div><p class="note" id="exNote2">Drawing frame 0 of ${n}</p><button class="btn" id="cancelExport">Cancel</button>`;
+  $("#exportCard").innerHTML=`<h2>${window.exportLabel||"Exporting"}</h2><div class="bar"><i id="exBar2"></i></div><p class="note" id="exNote2">Drawing frame 0 of ${n}</p><button class="btn" id="cancelExport">Cancel</button>`;
   exporting=true;const enc=new VideoEncoder({output:c=>{const b=new Uint8Array(c.byteLength);c.copyTo(b);parts.push(b)},error:e=>{err=e}});enc.configure(cfg);
   const c=document.createElement("canvas");c.width=W;c.height=Hh;const x=c.getContext("2d");
   try{
-    await document.fonts.ready;
+    await fonts.ready();
     for(let i=0;i<n;i++){if(!exporting)return;if(err)throw err;
       const t=Math.min(i/FPS,tot-.001);T=t;syncMedia(t);
       const vids=[];for(const it of P.items){if(it.kind!=="video"||it.off||design.skips(it)||t<it.start||t>=it.start+it.dur)continue;const e=elFor(it);if(!e)continue;const want=it.trimIn+(t-it.start)*it.speed+.008;if(e.el.readyState<1)await settle([e.el]);if(Math.abs(e.el.currentTime-want)>.004)e.el.currentTime=want;vids.push(e.el)}
@@ -239,6 +243,6 @@ async function localAI(){const d=await (await fetch("/api/brain")).json().catch(
     const r=await fetch("/api/brain/write",{method:"POST",headers:{...H,"Content-Type":"application/json"},body:JSON.stringify({prompt,images,json})}),t=await r.json();if(!r.ok)throw new Error(t.error);o.onText&&o.onText({text:t.text});return t.text};
   write.json=async(p,o)=>JSON.parse(await write(p,o,true));write.limits=async()=>({images:{maxCount:4}});capCache.sample=Promise.resolve(write)}
 
-fetch("/api/health").then(r=>r.json()).then(async d=>{if(d.app!=="adstudio")return;window.adstudioLocal=true;await booted;addCard();loadList();soundLib();renderCuts();voice.setup();localAI();design.setup();styler.setup();
+fetch("/api/health").then(r=>r.json()).then(async d=>{if(d.app!=="adstudio")return;window.adstudioLocal=true;await booted;addCard();loadList();soundLib();renderCuts();voice.setup();localAI();fonts.setup();ads.setup();menu.setup();design.setup();styler.setup();
   new EventSource("/api/live").onmessage=e=>onCommand(JSON.parse(e.data))}).catch(()=>{});
 })();

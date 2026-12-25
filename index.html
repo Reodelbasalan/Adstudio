@@ -503,8 +503,8 @@ const delMedia=id=>idbDo("readwrite",s=>s.delete(id));
 const clearMedia=()=>idbDo("readwrite",s=>s.clear());
 async function allMedia(){try{const db=await idb();return await new Promise((res,rej)=>{const out=[];const tx=db.transaction(STORE,"readonly");const c=tx.objectStore(STORE).openCursor();c.onsuccess=()=>{const cur=c.result;if(cur){out.push([cur.key,cur.value]);cur.continue()}else res(out)};c.onerror=()=>rej(c.error)})}catch(e){return[]}}
 let saveTimer,savePending=false;
-function saveNow(){clearTimeout(saveTimer);savePending=false;try{localStorage.setItem(LSK,snapP());$("#saveState").textContent="Saved on this device"}catch(e){$("#saveState").textContent="Not saved (storage blocked)"}}
-function scheduleSave(){clearTimeout(saveTimer);savePending=true;$("#saveState").textContent="Saving…";saveTimer=setTimeout(saveNow,400)}
+function saveNow(){if(window.holdSave)return;clearTimeout(saveTimer);savePending=false;try{localStorage.setItem(LSK,snapP());$("#saveState").textContent="Saved on this device"}catch(e){$("#saveState").textContent="Not saved (storage blocked)"}}
+function scheduleSave(){if(window.holdSave)return;clearTimeout(saveTimer);savePending=true;$("#saveState").textContent="Saving…";saveTimer=setTimeout(saveNow,400)}
 addEventListener("pagehide",()=>{if(savePending)saveNow()});document.addEventListener("visibilitychange",()=>{if(document.hidden&&savePending)saveNow()});
 
 /* ============ media loading ============ */
@@ -641,7 +641,7 @@ function drawMedia(c,W,H,it,t,src){
     else if(k==="in"||k==="spin")s*=1.04+z*e;else if(k==="out")s*=1.04+z*(1-e);
     else{s*=1.1+z/2;if(k==="left")mx=(.5-e)*go;else if(k==="right")mx=(e-.5)*go;else if(k==="up")my=(.5-e)*go;else if(k==="down")my=(e-.5)*go}}
   const w=sw*s*tr.s,h=sh*s*tr.s,cx=it.x*W+tr.dx+mx,cy=it.y*H+tr.dy+my;
-  c.save();c.globalAlpha=clamp(it.opacity*tr.a,0,1);c.translate(cx,cy);c.rotate(it.rot*Math.PI/180+tr.r);
+  c.save();c.globalAlpha=clamp(it.opacity*tr.a,0,1);c.translate(cx,cy);c.rotate(it.rot*Math.PI/180+tr.r);if(it.flip)c.scale(-1,1);
   if(it.mask==="circle"){const r=Math.min(w,h)/2;c.beginPath();c.arc(0,0,r,0,7);c.clip()}
   else if(it.mask==="rounded"){c.beginPath();c.roundRect(-w/2,-h/2,w,h,Math.min(w,h)*.08);c.clip()}
   c.filter=filterStr(it,tr.blur);c.drawImage(src,-w/2,-h/2,w,h);c.filter="none";
@@ -766,7 +766,7 @@ function renderTimeline(){
   const lk=JSON.stringify([laneRows,P.tracks]);if(lk!==labelKey){labelKey=lk;renderLabels()}
   lanes.innerHTML=LANES.map(l=>`<div class="lane" data-lane="${l.id}" style="height:${l.h*laneRows[l.id]}px"${trk(l.id).hide||trk(l.id).mute&&l.type==="audio"?' data-off="1"':""}${trk(l.id).lock?' data-lock="1"':""}></div>`).join("");
   for(const it of P.items){if(it.off)continue;const laneEl=lanes.querySelector(`[data-lane="${it.lane}"]`);if(!laneEl)continue;
-    const d=document.createElement("div");d.className="clip k-"+it.kind+(it.id===sel?" sel":"");d.dataset.id=it.id;
+    const d=document.createElement("div");d.className="clip k-"+it.kind+(it.dis?" dis":"")+(it.id===sel?" sel":"");d.dataset.id=it.id;
     d.style.left=(it.start*pps)+"px";d.style.width=Math.max(6,it.dur*pps)+"px";if(it.lane!=="main"){const lh=laneOf(it.lane).h;d.style.top=(row[it.id]||0)*lh+2+"px";d.style.bottom="auto";d.style.height=lh-4+"px"}
     const m=media[it.mediaId];let inner="";
     if((it.kind==="image"||(it.kind==="video"&&!(m&&m.film)))&&m&&m.thumb)inner+=`<div class="strip" style="background-image:url(${m.thumb})"></div>`;
@@ -788,6 +788,7 @@ function onClipDown(e){
   const clip=e.target.closest(".clip");if(!clip)return;e.preventDefault();ensureAudio();
   const it=getItem(clip.dataset.id);if(!it)return;if(trk(it.lane).lock){toast("This track is locked");return}
   if(sel!==it.id){sel=it.id;renderTimeline();renderProps();refreshContextTabs()}
+  if(e.button===2)return;
   const mode=e.target.classList.contains("hl")?"l":e.target.classList.contains("hr")?"r":"move";
   dragState={id:it.id,mode,x0:e.clientX,o:{...it},pushed:false,moved:false};
   const clipEl=$(`.clip[data-id="${it.id}"]`);clipEl&&clipEl.setPointerCapture(e.pointerId);
@@ -816,11 +817,12 @@ let cvDrag=null;
 function cvPoint(e){const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left)*cv.width/r.width,y:(e.clientY-r.top)*cv.height/r.height}}
 function inBox(b,p,pad=0){const a=-b.rot*Math.PI/180,dx=p.x-b.cx,dy=p.y-b.cy,x=dx*Math.cos(a)-dy*Math.sin(a),y=dx*Math.sin(a)+dy*Math.cos(a);return{hit:Math.abs(x)<=b.w/2+pad&&Math.abs(y)<=b.h/2+pad,x,y}}
 cv.addEventListener("pointerdown",e=>{ensureAudio();const p=cvPoint(e);
-  if(sel&&boxes[sel]){const b=boxes[sel],q=inBox(b,p,24);if(q.hit&&Math.hypot(q.x-b.w/2,q.y-b.h/2)<30){const it=getItem(sel);cvDrag={mode:"scale",id:sel,o:{...it},d0:Math.hypot(p.x-b.cx,p.y-b.cy),pushed:false};cv.setPointerCapture(e.pointerId);return}}
+  if(e.button!==2&&sel&&boxes[sel]){const b=boxes[sel],q=inBox(b,p,24);if(q.hit&&Math.hypot(q.x-b.w/2,q.y-b.h/2)<30){const it=getItem(sel);cvDrag={mode:"scale",id:sel,o:{...it},d0:Math.hypot(p.x-b.cx,p.y-b.cy),pushed:false};cv.setPointerCapture(e.pointerId);return}}
   const order=["t2","t1","ov","main"];let hit=null;
   for(const ln of order){const cands=P.items.filter(i=>i.lane===ln&&!i.off&&boxes[i.id]&&T>=i.start&&T<i.start+i.dur).reverse();for(const it of cands){if(inBox(boxes[it.id],p).hit){hit=it;break}}if(hit)break}
   if(!hit){if(sel){sel=null;renderTimeline();renderProps();refreshContextTabs()}return}
   if(sel!==hit.id){sel=hit.id;renderTimeline();renderProps();refreshContextTabs()}
+  if(e.button===2)return;
   cvDrag={mode:"move",id:hit.id,p0:p,o:{...hit},pushed:false};cv.setPointerCapture(e.pointerId)});
 cv.addEventListener("pointermove",e=>{if(!cvDrag)return;const it=getItem(cvDrag.id);if(!it)return;const p=cvPoint(e);
   if(!cvDrag.pushed){pushHistory();cvDrag.pushed=true}
@@ -878,13 +880,13 @@ function drawProps(){
       <p class="note">9:16 for TikTok, Reels and Shorts. 16:9 for YouTube. 1:1 and 4:5 for feed posts.</p></div>
       <div class="sec"><div class="h">Shortcuts</div><div class="note" style="display:grid;grid-template-columns:auto 1fr;gap:4px 12px">
       <span class="kbd">Space</span><span>Play / pause</span><span class="kbd">S</span><span>Split at playhead</span><span class="kbd">Del</span><span>Delete selected</span>
-      <span class="kbd">Ctrl+D</span><span>Duplicate</span><span class="kbd">Ctrl+Z</span><span>Undo</span><span class="kbd">← →</span><span>Step one frame</span><span class="kbd">Ctrl+wheel</span><span>Zoom timeline</span></div></div>
+      <span class="kbd">Q / W</span><span>Delete left / right side</span><span class="kbd">Ctrl+C / X / V</span><span>Copy, cut, paste</span><span class="kbd">H</span><span>Hide or show clip</span><span class="kbd">Right-click</span><span>All clip tools</span><span class="kbd">Ctrl+D</span><span>Duplicate</span><span class="kbd">Ctrl+Z</span><span>Undo</span><span class="kbd">← →</span><span>Step one frame</span><span class="kbd">Ctrl+wheel</span><span>Zoom timeline</span></div></div>
       <div class="sec"><div class="h">Project</div><div class="note">${P.items.length} items · ${fmtS(total())} long</div></div>`;
     return}
   const m=media[it.mediaId];
   if(it.kind==="text"){$("#inspTitle").textContent="Text";
     box.innerHTML=`<div class="sec"><div class="h">Text</div><textarea id="f_text" data-k="text" rows="3">${esc(it.text)}</textarea>
-      ${fieldHTML(F.sel("Font","font",FONTS),it)}${fieldHTML(F.range("Size","size",12,240,1,v=>Math.round(v)),it)}
+      ${fonts.field(it)}${fieldHTML(F.range("Size","size",12,240,1,v=>Math.round(v)),it)}
       ${fieldHTML(F.sel("Weight","weight",[400,600,800,900],["Regular","Semi","Bold","Black"]),it)}
       ${fieldHTML(F.seg("Align","align",["left","center","right"],["Left","Center","Right"]),it)}
       <div class="rowbtns">${fieldHTML(F.tog("ALL CAPS","caps"),it)}${fieldHTML(F.tog("Italic","italic"),it)}</div></div>`
@@ -1163,7 +1165,7 @@ $("#hookBtn").addEventListener("click",async()=>{const topic=$("#hookTopic").val
 $("#hookOut").addEventListener("click",e=>{const b=e.target.closest("[data-hook]");if(!b)return;pushHistory();const it=newTextItem(0,"title",{text:b.dataset.hook,dur:2.5,y:.3,size:84});P.items.push(it);sel=it.id;renderAll();toast("Hook added at the start")});
 
 async function frameAt(t){seek(t);syncMedia(t);const vids=P.items.filter(i=>i.kind==="video"&&t>=i.start&&t<i.start+i.dur).map(i=>els[keyOf(i)]).filter(Boolean);const full=P.full&&design.exact(t);if(full)vids.push({el:full});
-  await Promise.all(vids.map(e=>e.el.seeking?once(e.el,"seeked",1500).catch(()=>{}):null));await new Promise(r=>setTimeout(r,80));
+  const by=performance.now()+4000;while(vids.some(e=>e.el.seeking||e.el.readyState<2)&&performance.now()<by){await new Promise(r=>setTimeout(r,40));syncMedia(t)}await new Promise(r=>setTimeout(r,80));
   const c=document.createElement("canvas");const [w,h]=canvasSize(480);c.width=w;c.height=h;renderFrame(c.getContext("2d"),w,h,t,false);return new Promise(r=>c.toBlob(r,"image/jpeg",.8))}
 $("#reviewBtn").addEventListener("click",async()=>{const sample=await getCap("sample");if(!sample){aiMissing();return}
   const out=$("#reviewOut");out.innerHTML='<div class="out">Looking at your video…</div>';$("#reviewBtn").disabled=true;pause();const keepT=T;
@@ -1227,12 +1229,12 @@ async function boot(){
   try{const t=localStorage.getItem("clipko.tab");if(t){const b=$(`#tabs [data-tab="${t}"]`);b&&b.click()}}catch(e){}
   let saved=null;try{saved=JSON.parse(localStorage.getItem(LSK)||"null")}catch(e){}
   let restored=false;
-  if(saved&&Array.isArray(saved.items)){const recs=await allMedia(),used=new Set([...saved.items.map(i=>i.mediaId),saved.full&&saved.full.m]);for(const [id,r] of recs){if(/^s[0-9a-f]{14}$/.test(id)&&!used.has(id)){delMedia(id);continue}try{await addMediaFromBlob(r.blob,r.name,id,false)}catch(e){}}
+  if(saved&&Array.isArray(saved.items)){const recs=await allMedia(),used=new Set([...saved.items.map(i=>i.mediaId),saved.full&&saved.full.m,...((saved.versions||{}).rows||[]).map(r=>r.clip)]);for(const [id,r] of recs){if(/^s[0-9a-f]{14}$/.test(id)&&!used.has(id)){delMedia(id);continue}try{await addMediaFromBlob(r.blob,r.name,id,false)}catch(e){}}
     saved.items=saved.items.filter(i=>i.kind==="text"||media[i.mediaId]);P=Object.assign({name:"My Project",aspect:"9:16",bgMode:"blur",bgColor:"#000000",items:[],sample:false},saved);restored=true;readMagnet()}
   if(!restored||(!P.items.length&&!Object.keys(media).length&&P.sample!==false)){await buildSample();for(const k in media)putMedia(k,{blob:media[k].blob,name:media[k].name})}
   $("#projName").value=P.name;$("#sampleBadge").hidden=!P.sample;applyAspect();renderAll();renderMedia();
   $("#capEnd").value=total().toFixed(1);if(P.sample)T=1.8;
-  if(document.fonts){Promise.all(FONTS.map(f=>document.fonts.load(`800 40px "${f}"`).catch(()=>{}))).then(()=>{})}
+  if(document.fonts&&typeof fonts!=="undefined"){fonts.ready()}
   getCap("sample").then(s=>{if(!s&&!window.adstudioLocal)$("#aiOff").hidden=false});
 }
 /* soft light from the video behind the preview */
@@ -1244,9 +1246,12 @@ const amb=$("#amb").getContext("2d");setInterval(()=>{if(!document.hidden&&!expo
   g.addEventListener("keydown",e=>{const d=e.key==="ArrowUp"?24:e.key==="ArrowDown"?-24:0;if(d){e.preventDefault();e.stopPropagation();set(tl.offsetHeight+d)}})}
 requestAnimationFrame(tick);const booted=boot();
 </script>
+<script src="fonts.js"></script>
 <script src="sounds.js"></script>
 <script src="crew.js"></script>
 <script src="style.js"></script>
+<script src="ads.js"></script>
+<script src="menu.js"></script>
 <script src="voice.js"></script>
 <script src="live.js"></script>
 

@@ -15,12 +15,14 @@ Only this computer can reach it. Clips stay in ./jobs and are never uploaded.
 """
 import hashlib
 import json
+import math
 import os
 import queue
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -43,8 +45,11 @@ if os.name == "nt" and sys.stdout is None:
 JOBS = os.path.join(ROOT, "jobs")
 CACHE = os.path.join(JOBS, "_cache")
 SETTINGS = os.path.join(ROOT, "studio.json")   # which editing folder to read; stays on this computer
+FONTS = os.path.join(ROOT, "fonts")   # font files you added; stays on this computer
+FONT_NAME = re.compile(r"[\w][\w .,()&+\-]{0,90}\.(ttf|otf|woff2?)", re.I)
+BRANDS = os.path.join(ROOT, "brands.json")   # logos and colours of your brands; stays on this computer
 PORT = int(os.environ.get("ADSTUDIO_PORT", 4310))
-PAGES = {"/": "index.html", "/index.html": "index.html", "/live.js": "live.js", "/crew.js": "crew.js", "/transitions.js": "transitions.js", "/sounds.js": "sounds.js", "/voice.js": "voice.js", "/design.js": "design.js", "/style.js": "style.js",
+PAGES = {"/": "index.html", "/index.html": "index.html", "/live.js": "live.js", "/crew.js": "crew.js", "/transitions.js": "transitions.js", "/sounds.js": "sounds.js", "/voice.js": "voice.js", "/design.js": "design.js", "/style.js": "style.js", "/ads.js": "ads.js", "/menu.js": "menu.js", "/fonts.js": "fonts.js",
           "/live.css": "live.css"}
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css",
          ".mp4": "video/mp4", ".jpg": "image/jpeg", ".wav": "audio/wav", ".flac": "audio/flac", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".mov": "video/quicktime",
@@ -207,6 +212,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.file(os.path.join(ROOT, PAGES[path]))
         if path == "/api/health":
             return self.reply(200, {"ok": True, "app": "adstudio", "ffmpeg": bool(shutil.which("ffmpeg"))})
+        if path == "/api/fonts":
+            return self.reply(200, sorted(f for f in os.listdir(FONTS) if FONT_NAME.fullmatch(f)) if os.path.isdir(FONTS) else [])
+        if path.startswith("/fonts/") and FONT_NAME.fullmatch(unquote(path[7:])):
+            return self.file(os.path.join(FONTS, unquote(path[7:])))
+        if path == "/api/brands":
+            try:
+                with open(BRANDS, encoding="utf-8") as f:
+                    return self.reply(200, json.load(f))
+            except (OSError, ValueError):
+                return self.reply(200, [])
         if path == "/api/brain":
             return self.reply(200, {"model": brain.model()})
         if path == "/api/live":
@@ -317,6 +332,14 @@ class Handler(BaseHTTPRequestHandler):
                 with open(SETTINGS, "w", encoding="utf-8") as f:
                     json.dump({"root": root}, f)
                 return self.reply(200, {"ok": True})
+            if u.path == "/api/brands":
+                d = self.body()
+                if not isinstance(d, list) or len(d) > 200 or not all(isinstance(b, dict) and str(b.get("name") or "").strip() for b in d):
+                    raise ValueError("Give each brand a name")
+                with open(BRANDS + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump(d, f, ensure_ascii=False)
+                os.replace(BRANDS + ".tmp", BRANDS)
+                return self.reply(200, {"ok": True})
             if u.path == "/api/listen/warm":
                 self.body()
                 threading.Thread(target=ear.start, daemon=True).start()
@@ -353,6 +376,15 @@ class Handler(BaseHTTPRequestHandler):
                     if os.path.exists(path):
                         os.remove(path)
                 return self.reply(400 if "error" in d else 200, d)
+            if u.path == "/api/fonts":
+                name = parse_qs(u.query).get("name", [""])[0]
+                if not FONT_NAME.fullmatch(name) or int(self.headers.get("Content-Length") or 0) > 40_000_000:
+                    raise ValueError("Use a .ttf, .otf or .woff font file")
+                os.makedirs(FONTS, exist_ok=True)
+                self.save_body(os.path.join(FONTS, name))
+                return self.reply(200, {"ok": True})
+            if u.path == "/api/reverse":
+                return self.reverse(parse_qs(u.query))
             if u.path == "/api/export":
                 self.body()
                 id_ = uuid.uuid4().hex[:12]
@@ -389,6 +421,40 @@ class Handler(BaseHTTPRequestHandler):
                 f.write(chunk)
                 left -= len(chunk)
 
+    def reverse(self, qs):
+        """Play a stretch of a video backwards. Two seconds at a time, because ffmpeg holds every frame in memory."""
+        start, dur = max(0.0, float(qs["start"][0])), float(qs["dur"][0])
+        if not int(self.headers.get("Content-Length") or 0) or not 0.03 < dur <= 61:
+            raise ValueError("Choose a clip of up to 60 seconds")
+        os.makedirs(CACHE, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=CACHE) as d:
+            src, out = os.path.join(d, "src"), os.path.join(d, "out.mp4")
+            self.save_body(src)
+
+            def ff(*args):
+                p = subprocess.run(["ffmpeg", "-v", "error", "-y", *args], capture_output=True, text=True, errors="replace", cwd=d)
+                return p.returncode == 0
+
+            n = max(1, math.ceil(dur / 2 - 0.01))
+            size = "scale='if(gt(iw,ih),-2,min(1080,iw))':'if(gt(iw,ih),min(1080,ih),-2)'"
+            for i in range(n):
+                a = start + i * 2
+                if not ff("-ss", f"{a:.4f}", "-t", f"{min(2, start + dur - a):.4f}", "-i", src, "-an", "-vf", f"fps=30,{size},reverse,setpts=N/30/TB",
+                          "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p", f"p{i}.mp4"):
+                    raise ValueError("This clip could not be reversed")
+            with open(os.path.join(d, "list.txt"), "w") as f:
+                f.writelines(f"file p{i}.mp4\n" for i in reversed(range(n)))
+            sound = ff("-ss", f"{start:.4f}", "-t", f"{dur:.4f}", "-i", src, "-vn", "-af", "areverse", "a.wav") and os.path.exists(os.path.join(d, "a.wav"))
+            if not ff("-f", "concat", "-i", "list.txt", *(["-i", "a.wav", "-c:a", "aac", "-b:a", "192k"] if sound else []), "-c:v", "copy", "-movflags", "+faststart", out):
+                raise ValueError("This clip could not be reversed")
+            with open(out, "rb") as f:
+                body = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def export_part(self, folder, name):
         """Parts arrive one by one; items.json is the last and starts the final mix."""
         self.save_body(os.path.join(folder, name))
@@ -418,7 +484,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, {"id": id_})
 
     def relay(self, d):
-        slow = d.get("tool") in ("open_edit", "copy_style")
+        slow = d.get("tool") in ("open_edit", "copy_style", "check_ad", "apply_brand")
         if slow and (d.get("args") or {}).get("path"):
             e = edits.from_file(d["args"]["path"])
             key = "file/" + re.sub(r"\W+", "-", e.name).strip("-")[:60]
@@ -438,7 +504,7 @@ class Handler(BaseHTTPRequestHandler):
         answers[id_] = q
         try:
             tab.put({"id": id_, "tool": d.get("tool"), "args": d.get("args") or {}})
-            ans = q.get(timeout=1200 if d.get("tool") == "export" else 180 if slow else 30)
+            ans = q.get(timeout=10800 if d.get("tool") == "export_versions" else 1200 if d.get("tool") == "export" else 180 if slow else 30)
             done = (ans.get("result") or {}).get("export") if d.get("tool") == "export" else None
             if done and re.fullmatch(r"[0-9a-f]{12}", str(done)):
                 ans["result"]["file"] = os.path.join(JOBS, "export_" + ans["result"].pop("export"), "out.mp4")
@@ -462,7 +528,7 @@ def tool(name, args):
                                  json.dumps({"tool": name, "args": json.loads(args)}).encode(),
                                  {"Content-Type": "application/json", "X-AdStudio": "1"})
     try:
-        with urllib.request.urlopen(req, timeout=1300) as r:
+        with urllib.request.urlopen(req, timeout=10900 if name == "export_versions" else 1300) as r:
             print(json.dumps(json.load(r)["result"], ensure_ascii=False, indent=1))
     except urllib.error.HTTPError as e:
         sys.exit("error: " + json.load(e).get("error", str(e)))

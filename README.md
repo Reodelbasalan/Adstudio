@@ -47,6 +47,24 @@ It needs [Ollama](https://ollama.com/download) and downloads one model (about 3.
 
 In the **AI edit** tab, choose a sample video you like. AdStudio reads its cut speed, caption look, title and colours, then puts that style on your open edit. The sample's clips, words and music are never used. Your last 12 styles stay as buttons.
 
+## Ads: many versions, one look, no mistakes
+
+The **Ads** tab has three tools:
+
+- **Hook versions.** Write 3 to 8 hooks, choose the sizes (9:16, 4:5, 1:1, 16:9), and export them all at once as separately named videos. Each hook can also start with a different clip. Use `|` to split a hook into a big line and a small one. Your open edit stays as it is.
+- **Brand kit.** Save a logo, two colours, a font and an end card for each brand. One click puts them on the open edit. Brands are kept in `brands.json` on your computer.
+- **Ad check.** Finds text hidden under the Reels and TikTok buttons, overlaps, black or empty frames, a weak opening, loud music, silence, a missing call to action, and words Meta may reject. Click a problem to jump to it. Some have a **Fix** button. It is a helper, not a promise that Meta will approve the ad.
+
+## Right-click
+
+Right-click a clip for cut, copy, paste, duplicate, split, delete left or right side, copy and paste look, freeze frame, reverse, mirror, extract audio, replace file, mute, speed, fit or fill, layer order and hide. Captions also have **Use this look on all captions**. The empty timeline, the preview and the media panel have their own menus.
+
+Shortcuts: Ctrl+C, X, V · Ctrl+Alt+C and V for the look · S split · Q and W delete the left or right side · H hide.
+
+## Fonts
+
+77 free Google fonts in groups, each shown in its own style. **Add font file** keeps your own .ttf, .otf or .woff in `fonts/` on your computer. **Fonts on this computer** adds the installed ones. The free fonts need the internet the first time they are used.
+
 ## My edits
 
 Finished automated edits made with [editor-skills](https://github.com/Reodelbasalan/editor-skills) open as real timelines: clips, captions, titles, voice-over, music and sound effects, each one movable. AdStudio looks for the editing folder on your Desktop or in Documents (the one with `projects` and `reels` inside), or you can paste its path in the **My edits** tab. The original files are only read, never changed.
@@ -67,6 +85,9 @@ python adstudio.py changes              what you revised since opening it
 python adstudio.py style sample.mp4     copy the style of a sample video onto the open edit
 python adstudio.py export               export the open timeline and save it
 python adstudio.py tool get_project     read the open timeline
+python adstudio.py tool check_ad        list the problems in the open ad
+python adstudio.py tool apply_brand '{"name": "My brand"}'
+python adstudio.py tool export_versions '{"hooks": ["Hook one", "Hook two"], "sizes": ["9:16", "1:1"]}'
 ```
 
 A cursor named Claude shows which clip is being changed.
