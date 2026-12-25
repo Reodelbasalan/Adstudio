@@ -382,6 +382,7 @@ input[type=range]::-moz-range-track{height:3px;border-radius:3px;background:#3a3
 <div class="toast" id="toast" hidden></div>
 
 <script src="transitions.js"></script>
+<script src="design.js"></script>
 <script>
 "use strict";
 /* ============ basics ============ */
@@ -488,7 +489,7 @@ let undoSt=[],redoSt=[],lastEditKey="",lastEditAt=0;
 const snapP=()=>JSON.stringify(P);
 function pushHistory(){undoSt.push(snapP());if(undoSt.length>120)undoSt.shift();redoSt=[];updateUndoBtns()}
 function beginEdit(key){const now=Date.now();if(key!==lastEditKey||now-lastEditAt>1500)pushHistory();lastEditKey=key;lastEditAt=now}
-function restoreP(s){P=JSON.parse(s);readMagnet();cleanupEls();if(sel&&!getItem(sel))sel=null;applyAspect();renderAll()}
+function restoreP(s){P=JSON.parse(s);$("#projName").value=P.name;readMagnet();cleanupEls();if(sel&&!getItem(sel))sel=null;applyAspect();renderAll()}
 function undo(){if(!undoSt.length)return;redoSt.push(snapP());restoreP(undoSt.pop());lastEditKey="";updateUndoBtns()}
 function redo(){if(!redoSt.length)return;undoSt.push(snapP());restoreP(redoSt.pop());lastEditKey="";updateUndoBtns()}
 function updateUndoBtns(){$("#undoBtn").disabled=!undoSt.length;$("#redoBtn").disabled=!redoSt.length}
@@ -581,7 +582,7 @@ function talk(){const vs=P.items.filter(i=>i.voice&&!i.muted&&!trk(i.lane).mute&
   return talkAt}
 function duckGain(it,t){if(it.duck==null||it.duck>=1)return 1;let d=9;for(const [a,b] of talk()){if(t>=a&&t<=b){d=0;break}d=Math.min(d,t<a?a-t:t-b)}return 1-(1-it.duck)*clamp(1-d/.22,0,1)}
 function syncMedia(t){
-  const list=P.items.filter(i=>hasAudio(i)&&!i.off),isOn=i=>t>=i.start&&t<i.start+i.dur;
+  design.sync(t);const list=P.items.filter(i=>hasAudio(i)&&!i.off&&!design.skips(i)),isOn=i=>t>=i.start&&t<i.start+i.dur;
   const busy=new Set(list.filter(isOn).map(keyOf)),near=new Set();
   const held=pairAt(t);
   if(held&&held.a.kind==="video"){const k=keyOf(held.a),e=elFor(held.a),at=lastFrame(held.a);near.add(k);busy.add(k);if(e){if(!e.el.paused)e.el.pause();if(!e.el.seeking&&Math.abs(e.el.currentTime-at)>.09)e.el.currentTime=at}}
@@ -701,7 +702,15 @@ let holdSince=0;
 const pairCv=[0,1].map(()=>document.createElement("canvas"));
 function pairLayer(n,W,H,it,t){const v=pairCv[n];if(v.width!==W||v.height!==H){v.width=W;v.height=H}const x=v.getContext("2d"),s=srcFor(it);
   if(!s)return v;x.fillStyle=P.bgColor||"#000";x.fillRect(0,0,W,H);drawMedia(x,W,H,it,t,s);return v}
-function renderFrame(c,W,H,t,showSel){
+let boxCv=null,boxKey="";
+function renderFrame(c,W,H,t,showSel,parts){
+  const run=parts||!P.full?null:design.runAt(t);
+  if(run){const v=design.player(run);if(v.readyState<2)return; // the finished design; keep the last frame while it loads
+    if(c===ctx&&!playing){boxCv=boxCv||document.createElement("canvas");if(boxCv.width!==W||boxCv.height!==H){boxCv.width=W;boxCv.height=H;boxKey=""}const k=t+"|"+T+"|"+sel+"|"+undoSt.length;if(k!==boxKey){boxKey=k;renderFrame(boxCv.getContext("2d"),W,H,t,false,true);boxes.k=null;run.boxes=boxes}boxes={...(run.boxes||{})}}else boxes={};
+    c.drawImage(v,0,0,W,H);
+    const add=P.items.filter(i=>i.kind!=="audio"&&!i.off&&design.isNew(i)&&i.lane!=="main"&&!trk(i.lane).hide&&t>=i.start&&t<i.start+i.dur);
+    for(const ln of DRAW_ORDER)for(const it of add.filter(i=>i.lane===ln).sort((a,b)=>a.start-b.start)){if(it.kind==="text")drawText(c,W,H,it,t);else{const src=srcFor(it);if(src)drawMedia(c,W,H,it,t,src)}}
+    if(showSel&&sel&&boxes[sel])drawSel(c,boxes[sel]);return}
   if(c===ctx){const mv=P.items.find(i=>i.lane==="main"&&i.kind==="video"&&t>=i.start&&t<i.start+i.dur);
     if(mv&&media[mv.mediaId]&&!srcFor(mv)){holdSince=holdSince||performance.now();if(performance.now()-holdSince<1200)return}else holdSince=0} // still seeking: keep the last frame instead of flashing black
   boxes={};c.save();c.fillStyle=P.bgColor||"#000";c.fillRect(0,0,W,H);
@@ -715,9 +724,10 @@ function renderFrame(c,W,H,t,showSel){
     for(const it of act.filter(i=>i.lane===ln).sort((a,b)=>a.start-b.start)){
     if(it.kind==="text")drawText(c,W,H,it,t);else{const src=srcFor(it);if(src)drawMedia(c,W,H,it,t,src)}}}
   c.restore();
-  if(showSel&&sel&&boxes[sel]){const b=boxes[sel];c.save();c.translate(b.cx,b.cy);c.rotate(b.rot*Math.PI/180);c.strokeStyle="#ffffff";c.lineWidth=2;c.setLineDash([8,6]);
-    c.strokeRect(-b.w/2,-b.h/2,b.w,b.h);c.setLineDash([]);c.fillStyle="#f4b33d";c.strokeStyle="#111";c.lineWidth=2;c.beginPath();c.arc(b.w/2,b.h/2,11,0,7);c.fill();c.stroke();c.restore()}
+  if(showSel&&sel&&boxes[sel])drawSel(c,boxes[sel]);
 }
+function drawSel(c,b){c.save();c.translate(b.cx,b.cy);c.rotate(b.rot*Math.PI/180);c.strokeStyle="#ffffff";c.lineWidth=2;c.setLineDash([8,6]);
+    c.strokeRect(-b.w/2,-b.h/2,b.w,b.h);c.setLineDash([]);c.fillStyle="#f4b33d";c.strokeStyle="#111";c.lineWidth=2;c.beginPath();c.arc(b.w/2,b.h/2,11,0,7);c.fill();c.stroke();c.restore()}
 
 /* ============ playback loop ============ */
 function play(){ensureAudio();if(T>=total()-.03)T=0;playing=true;playT0=T;playP0=performance.now();updatePlayBtn()}
@@ -1071,6 +1081,7 @@ $("#exportBtn").addEventListener("click",openExport);
 
 /* ============ capabilities ============ */
 const capCache={};
+const aiMissing=()=>{if(window.adstudioLocal)toast("This needs the free AI chat. Set it up once: python adstudio.py brain");else{$("#aiOff").hidden=false;toast("AI works when opened in Claude")}};
 function getCap(name){if(!(name in capCache))capCache[name]=(async()=>{try{return window.claude&&window.claude.use?await window.claude.use(name):null}catch(e){return null}})();return capCache[name]}
 
 /* ============ AI editor ============ */
@@ -1122,7 +1133,7 @@ ${JSON.stringify(projectSummary())}
 
 User request: ${userText}`}
 function addMsg(cls,text,label){const d=document.createElement("div");d.className="msg "+cls;if(label){d.innerHTML=`<span class="tl2">${esc(label)}</span>`;const s=document.createElement("span");s.textContent=text;d.appendChild(s)}else d.textContent=text;$("#chat").appendChild(d);d.scrollIntoView({block:"nearest"});return d}
-async function aiSend(text){text=(text||$("#aiIn").value).trim();if(!text)return;const sample=await getCap("sample");if(!sample){$("#aiOff").hidden=false;toast("AI works when opened in Claude");return}
+async function aiSend(text){text=(text||$("#aiIn").value).trim();if(!text)return;const sample=await getCap("sample");if(!sample){aiMissing();return}
   $("#aiIn").value="";addMsg("u",text);const out=addMsg("a","Thinking…","AdStudio AI");const body=out.querySelector("span:last-child");
   pushHistory();const before=snapP();aiAbort=new AbortController();$("#aiSend").disabled=true;$("#aiStop").hidden=false;let acts=0;
   const tools=AI_TOOLS.map(t=>({...t,execute:(i,ctx)=>{if(ctx&&ctx.signal&&ctx.signal.aborted)throw new Error("stopped");acts++;body.textContent="Editing… ("+acts+" change"+(acts>1?"s":"")+")";const r=t.execute(i);return r}}));
@@ -1139,7 +1150,7 @@ const AI_CHIPS=["Lagyan ng fade lahat ng transitions","Add a catchy title at the
 $("#aiChips").innerHTML=AI_CHIPS.map(c=>`<button class="chip">${esc(c)}</button>`).join("");
 $("#aiChips").addEventListener("click",e=>{const b=e.target.closest(".chip");if(b)aiSend(b.textContent)});
 
-$("#hookBtn").addEventListener("click",async()=>{const topic=$("#hookTopic").value.trim()||P.name;const sample=await getCap("sample");if(!sample){$("#aiOff").hidden=false;toast("AI works when opened in Claude");return}
+$("#hookBtn").addEventListener("click",async()=>{const topic=$("#hookTopic").value.trim()||P.name;const sample=await getCap("sample");if(!sample){aiMissing();return}
   const out=$("#hookOut");out.innerHTML='<div class="out">Writing…</div>';$("#hookBtn").disabled=true;
   try{const r=await sample.json(`Write social media copy for a short vertical video about: "${topic}". The audience is Filipino; mix English and Tagalog naturally where it fits. Return JSON only: {"hooks":[5 short on-screen hook lines, max 7 words each],"caption":"a post caption, 1-2 sentences with 1-2 emoji","hashtags":"8 to 12 hashtags separated by spaces"}`,{modelTier:"quick"});
     const hooks=Array.isArray(r&&r.hooks)?r.hooks.slice(0,8):[];
@@ -1151,10 +1162,10 @@ $("#hookBtn").addEventListener("click",async()=>{const topic=$("#hookTopic").val
   $("#hookBtn").disabled=false});
 $("#hookOut").addEventListener("click",e=>{const b=e.target.closest("[data-hook]");if(!b)return;pushHistory();const it=newTextItem(0,"title",{text:b.dataset.hook,dur:2.5,y:.3,size:84});P.items.push(it);sel=it.id;renderAll();toast("Hook added at the start")});
 
-async function frameAt(t){seek(t);syncMedia(t);const vids=P.items.filter(i=>i.kind==="video"&&t>=i.start&&t<i.start+i.dur).map(i=>els[keyOf(i)]).filter(Boolean);
+async function frameAt(t){seek(t);syncMedia(t);const vids=P.items.filter(i=>i.kind==="video"&&t>=i.start&&t<i.start+i.dur).map(i=>els[keyOf(i)]).filter(Boolean);const full=P.full&&design.exact(t);if(full)vids.push({el:full});
   await Promise.all(vids.map(e=>e.el.seeking?once(e.el,"seeked",1500).catch(()=>{}):null));await new Promise(r=>setTimeout(r,80));
   const c=document.createElement("canvas");const [w,h]=canvasSize(480);c.width=w;c.height=h;renderFrame(c.getContext("2d"),w,h,t,false);return new Promise(r=>c.toBlob(r,"image/jpeg",.8))}
-$("#reviewBtn").addEventListener("click",async()=>{const sample=await getCap("sample");if(!sample){$("#aiOff").hidden=false;toast("AI works when opened in Claude");return}
+$("#reviewBtn").addEventListener("click",async()=>{const sample=await getCap("sample");if(!sample){aiMissing();return}
   const out=$("#reviewOut");out.innerHTML='<div class="out">Looking at your video…</div>';$("#reviewBtn").disabled=true;pause();const keepT=T;
   try{const lim=await sample.limits().catch(()=>null);const tot=total();const n=Math.min(4,(lim&&lim.images&&lim.images.maxCount)||4);const times=Array.from({length:n},(_,i)=>tot*(i+.5)/n);const imgs=[];for(const t of times)imgs.push(await frameAt(t));seek(keepT);
     const canImg=lim&&lim.images;const prompt=`You are a friendly short-form video coach. ${canImg?`Here are ${n} frames from a ${tot.toFixed(1)}s ${P.aspect} video at ${times.map(t=>t.toFixed(1)+"s").join(", ")}.`:""} Project data: ${JSON.stringify(projectSummary())}.
@@ -1216,7 +1227,7 @@ async function boot(){
   try{const t=localStorage.getItem("clipko.tab");if(t){const b=$(`#tabs [data-tab="${t}"]`);b&&b.click()}}catch(e){}
   let saved=null;try{saved=JSON.parse(localStorage.getItem(LSK)||"null")}catch(e){}
   let restored=false;
-  if(saved&&Array.isArray(saved.items)){const recs=await allMedia(),used=new Set(saved.items.map(i=>i.mediaId));for(const [id,r] of recs){if(/^s[0-9a-f]{14}$/.test(id)&&!used.has(id)){delMedia(id);continue}try{await addMediaFromBlob(r.blob,r.name,id,false)}catch(e){}}
+  if(saved&&Array.isArray(saved.items)){const recs=await allMedia(),used=new Set([...saved.items.map(i=>i.mediaId),saved.full&&saved.full.m]);for(const [id,r] of recs){if(/^s[0-9a-f]{14}$/.test(id)&&!used.has(id)){delMedia(id);continue}try{await addMediaFromBlob(r.blob,r.name,id,false)}catch(e){}}
     saved.items=saved.items.filter(i=>i.kind==="text"||media[i.mediaId]);P=Object.assign({name:"My Project",aspect:"9:16",bgMode:"blur",bgColor:"#000000",items:[],sample:false},saved);restored=true;readMagnet()}
   if(!restored||(!P.items.length&&!Object.keys(media).length&&P.sample!==false)){await buildSample();for(const k in media)putMedia(k,{blob:media[k].blob,name:media[k].name})}
   $("#projName").value=P.name;$("#sampleBadge").hidden=!P.sample;applyAspect();renderAll();renderMedia();
@@ -1235,6 +1246,7 @@ requestAnimationFrame(tick);const booted=boot();
 </script>
 <script src="sounds.js"></script>
 <script src="crew.js"></script>
+<script src="style.js"></script>
 <script src="voice.js"></script>
 <script src="live.js"></script>
 

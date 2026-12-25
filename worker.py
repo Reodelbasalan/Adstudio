@@ -142,7 +142,8 @@ def main():
         raise RuntimeError("This clip has no sound. The AI cuts by listening, so it needs a talking video.")
     # Short GOP: the timeline jumps between cuts, so every seek must be quick.
     ffmpeg("-i", a.src, "-map", "0:v:0", "-map", "0:a:0", "-vf",
-           "scale='if(gt(iw,ih),min(1920,iw),min(1080,iw))':-2,fps=30,format=yuv420p",
+           "scale='if(gt(iw,ih),min(1920,iw),min(1080,iw))':-2:out_range=tv:out_color_matrix=bt709,fps=30,format=yuv420p",
+           "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", 18, "-g", 15, "-c:a", "aac", "-b:a", "192k",
            "-ar", 48000, "-movflags", "+faststart", W("proxy.mp4"))
     p = vedit.probe(W("proxy.mp4"))

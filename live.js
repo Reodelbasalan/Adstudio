@@ -33,7 +33,7 @@ function renderCuts(){const box=$("#cutBox");if(!box)return;const cuts=P.ai?P.ai
   const pos=$("#cutList").scrollTop;
   $("#cutList").innerHTML=cuts.map((c,i)=>{const back=cutIsBack(c);return`<div class="cutrow${back?" back":""}"><time>${fmtS(c.start)}</time><span class="what" title="${esc(c.text)}">${KIND[c.kind][0]} ${(c.end-c.start).toFixed(1)}s${c.text?": “"+esc(c.text)+"”":""}</span><button class="btn sm" data-cut="${i}">${back?"Cut":"Restore"}</button></div>`}).join("");
   $("#cutList").scrollTop=pos}
-const baseRender=renderTimeline;renderTimeline=function(){baseRender();crew.mask();renderCuts()};
+const baseRender=renderTimeline;renderTimeline=function(){baseRender();design.compute(true);crew.mask();renderCuts()};
 
 /* ---------- card in the AI tab ---------- */
 function addCard(){const card=document.createElement("div");card.className="aicard";card.id="aiCard";
@@ -161,13 +161,15 @@ async function openEdit(key){if(opening||S||exporting)throw new Error("AdStudio 
         if(box){const [X,Y,w,h]=box,s=Math.min(w/m.w,h/m.h);it.fit="contain";it.scale=s/Math.min(1080/m.w,1920/m.h);it.x=(align==="left"?X+m.w*s/2:X+w/2)/1080;it.y=(Y+h/2)/1920}}
       items.push(it)}
     P={name:d.name,aspect:d.aspect,bgMode:"blur",bgColor:"#000000",items,sample:false,free:true,edit:{key,notes:d.notes,base:items.map(brief)}};
-    readMagnet();sel=null;T=0;cleanupEls();$("#projName").value=P.name;$("#sampleBadge").hidden=true;applyAspect();
+    say(1,"Loading the finished design");let full=null;try{const f=await (await fetch(`/api/edits/${key}/full`)).json();if(f.key){if(!media[f.key]){const b=await fetch("/api/src/"+f.key);if(!b.ok)throw 0;await addMediaFromBlob(await b.blob(),"Finished design.mp4",f.key)}full=f.key}}catch(e){}
+    if(full)design.begin(full);
+    readMagnet();sel=null;T=0;cleanupEls();$("#projName").value=P.name;$("#sampleBadge").hidden=true;applyAspect();design.compute(true);
     const z=clamp(($("#tlScroll").clientWidth-40)/total(),12,320);pps=z;$("#zoom").value=z;$("#tlScroll").scrollLeft=0;$("#tlScroll").scrollTop=0;
     renderAll();renderMedia();list.length&&$("#edList")&&drawList(true);
     const mt=$('.lane[data-lane="main"]');if(mt)$("#tlScroll").scrollTop=Math.max(0,mt.offsetTop+mt.offsetHeight-$("#tlScroll").clientHeight+110);
     ov.remove();crew.build(P.items);
     toast(lost.length?`Opened, but ${lost.length} files could not load: ${lost[0]}`:"Opened. Your original edit files stay untouched."+(had?" Ctrl+Z brings back your last project.":""));
-    return{ok:true,name:d.name,duration:+total().toFixed(2),items:items.length,simplified:d.notes,not_loaded:lost}}
+    return{ok:true,name:d.name,duration:+total().toFixed(2),items:items.length,full_design:!!full,simplified:d.notes,not_loaded:lost}}
   finally{opening=false;ov.remove()}}
 const brief=i=>({id:i.id,origin:i.origin,lane:i.lane,start:+i.start.toFixed(3),dur:+i.dur.toFixed(3),text:i.text,mediaId:i.mediaId,trimIn:i.trimIn,speed:i.speed,volume:i.volume,muted:i.muted,x:i.x,y:i.y,scale:i.scale,size:i.size,color:i.color,font:i.font});
 /* what the editor changed, in the words of the original plan, so Claude can put it in the plan and render it again */
@@ -182,8 +184,9 @@ function changes(){if(!P.edit)throw new Error("Open an edit from My edits first"
 const EXTRA={open_edit:a=>openEdit(String(a.key)),changes,get_project:()=>projectSummary(),toggle_cut:a=>toggleCut(+a.index),undo:()=>{undo();return{ok:true}},
   export:async a=>{const b=$("#exportBtn").getBoundingClientRect();crew.to("claude",b.left+b.width/2,b.top+b.height/2,"export");await wait(700);openExport();if($("#exportModal").hidden)throw new Error("There is nothing to export yet");
     exportRes=+a.quality===720?720:1080;window.lastExportId=null;await startExport();if(!window.lastExportId)throw new Error("The export was stopped");return{ok:true,name:lastExport.fname,export:window.lastExportId}},
+  copy_style:async a=>({copied:await styler.apply(a.style)}),
   seek:a=>{pause();seek(+a.time);return{ok:true,time:T}},
-  frame:async a=>{const t=+a.time;pause();seek(t);const end=performance.now()+6000,on=P.items.filter(i=>i.kind==="video"&&!i.off&&t>=i.start&&t<i.start+i.dur);while(on.some(i=>!srcFor(i)||srcFor(i).seeking)&&performance.now()<end)await wait(80);const b=await frameAt(t);const u=new Uint8Array(await b.arrayBuffer());let s="";for(const x of u)s+=String.fromCharCode(x);return{jpeg_base64:btoa(s)}}};
+  frame:async a=>{const t=+a.time;pause();seek(t);const end=performance.now()+6000,on=P.items.filter(i=>i.kind==="video"&&!i.off&&t>=i.start&&t<i.start+i.dur);const fd=()=>P.full&&design.runAt(t)&&design.player(design.runAt(t));while((fd()?fd().readyState<2||fd().seeking:on.some(i=>!srcFor(i)||srcFor(i).seeking))&&performance.now()<end)await wait(80);const b=await frameAt(t);const u=new Uint8Array(await b.arrayBuffer());let s="";for(const x of u)s+=String.fromCharCode(x);return{jpeg_base64:btoa(s)}}};
 async function onCommand(c){let out;
   try{if(S||exporting)throw new Error("AdStudio is busy");
     const was=crew.snap(),say=c.tool.replace(/_/g," ");
@@ -207,8 +210,9 @@ async function exactExport(){
     await document.fonts.ready;
     for(let i=0;i<n;i++){if(!exporting)return;if(err)throw err;
       const t=Math.min(i/FPS,tot-.001);T=t;syncMedia(t);
-      const vids=[];for(const it of P.items){if(it.kind!=="video"||it.off||t<it.start||t>=it.start+it.dur)continue;const e=elFor(it);if(!e)continue;const want=it.trimIn+(t-it.start)*it.speed+.008;if(e.el.readyState<1)await settle([e.el]);if(Math.abs(e.el.currentTime-want)>.004)e.el.currentTime=want;vids.push(e.el)}
-      const hp=pairAt(t);if(hp&&hp.a.kind==="video"){const e=elFor(hp.a),at=lastFrame(hp.a);if(e){if(Math.abs(e.el.currentTime-at)>.004)e.el.currentTime=at;vids.push(e.el)}}
+      const vids=[];for(const it of P.items){if(it.kind!=="video"||it.off||design.skips(it)||t<it.start||t>=it.start+it.dur)continue;const e=elFor(it);if(!e)continue;const want=it.trimIn+(t-it.start)*it.speed+.008;if(e.el.readyState<1)await settle([e.el]);if(Math.abs(e.el.currentTime-want)>.004)e.el.currentTime=want;vids.push(e.el)}
+      const fd=P.full&&design.exact(t);if(fd){if(fd.readyState<1){await settle([fd]);design.exact(t)}vids.push(fd)}
+      const hp=!fd&&pairAt(t);if(hp&&hp.a.kind==="video"){const e=elFor(hp.a),at=lastFrame(hp.a);if(e){if(Math.abs(e.el.currentTime-at)>.004)e.el.currentTime=at;vids.push(e.el)}}
       await settle(vids);renderFrame(x,W,Hh,t,false);
       const f=new VideoFrame(c,{timestamp:Math.round(i*1e6/FPS),duration:Math.round(1e6/FPS)});enc.encode(f,{keyFrame:i%60===0});f.close();
       while(enc.encodeQueueSize>8)await new Promise(r=>setTimeout(r,4));
@@ -229,6 +233,12 @@ async function exactExport(){
 startExport=exactExport;window.openEditByKey=openEdit;
 $("#exportBtn").addEventListener("click",()=>{const p=$("#exportCard .note");if(p&&window.adstudioLocal&&window.VideoEncoder)p.textContent=`${fmtS(total())} · ${P.aspect} · MP4, 30 fps, sound at −14 LUFS. Every frame is drawn one by one, so a busy computer can't make the video lag.`});
 
-fetch("/api/health").then(r=>r.json()).then(async d=>{if(d.app!=="adstudio")return;window.adstudioLocal=true;await booted;addCard();loadList();soundLib();renderCuts();voice.setup();
+/* "Write ideas" and "Review my video" use the same AI model on this computer as the chat */
+async function localAI(){const d=await (await fetch("/api/brain")).json().catch(()=>({}));if(!d.model)return;
+  const write=async(prompt,o={},json=false)=>{const images=[];for(const b of o.images||[]){const u=new Uint8Array(await b.arrayBuffer());let s="";for(const x of u)s+=String.fromCharCode(x);images.push(btoa(s))}
+    const r=await fetch("/api/brain/write",{method:"POST",headers:{...H,"Content-Type":"application/json"},body:JSON.stringify({prompt,images,json})}),t=await r.json();if(!r.ok)throw new Error(t.error);o.onText&&o.onText({text:t.text});return t.text};
+  write.json=async(p,o)=>JSON.parse(await write(p,o,true));write.limits=async()=>({images:{maxCount:4}});capCache.sample=Promise.resolve(write)}
+
+fetch("/api/health").then(r=>r.json()).then(async d=>{if(d.app!=="adstudio")return;window.adstudioLocal=true;await booted;addCard();loadList();soundLib();renderCuts();voice.setup();localAI();design.setup();styler.setup();
   new EventSource("/api/live").onmessage=e=>onCommand(JSON.parse(e.data))}).catch(()=>{});
 })();

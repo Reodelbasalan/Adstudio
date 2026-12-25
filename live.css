@@ -125,3 +125,4 @@
 .voxl{font-size:13px;line-height:1.4;padding-left:20px;position:relative;color:var(--muted)}.voxl::before{position:absolute;left:0;font-weight:700}.voxl.ok::before{content:"✓";color:#4fd18b}.voxl.no::before{content:"✕";color:var(--danger)}.voxl.no{color:var(--fg)}
 .msg{white-space:pre-line}
 @media (max-width:900px){.top .btn.voicebtn{font-size:0;gap:0;padding-inline:9px}}
+.fulld{white-space:nowrap;font-size:12px}.fulld.on{background:color-mix(in srgb,var(--accent) 18%,transparent);border-color:var(--accent);color:var(--accent)}

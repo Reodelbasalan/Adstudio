@@ -4,6 +4,9 @@
   python adstudio.py edits [word]        list the finished automated edits
   python adstudio.py open startnow2      open one on the timeline (ID, or a .json file)
   python adstudio.py changes             what was revised since it was opened
+  python adstudio.py icon                put an AdStudio icon on the desktop
+  python adstudio.py brain               set up the free AI chat (a 3.3 GB model, once)
+  python adstudio.py style sample.mp4    copy the style of a sample video onto the open edit
   python adstudio.py export              export the open timeline and save it
   python adstudio.py tool get_project    read the open timeline   (for Claude Code)
   python adstudio.py tool add_text '{"text":"Hi","start":0,"duration":2}'
@@ -27,14 +30,21 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
+import brain
 import edits
+import renders
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+# From the desktop icon (pythonw) there is no console: keep FFmpeg and the workers from flashing black windows.
+PY = re.sub(r"pythonw\.exe$", "python.exe", sys.executable, flags=re.I)
+if os.name == "nt" and sys.stdout is None:
+    _start = subprocess.Popen.__init__
+    subprocess.Popen.__init__ = lambda self, *a, **k: _start(self, *a, **{"creationflags": subprocess.CREATE_NO_WINDOW, **k})
 JOBS = os.path.join(ROOT, "jobs")
 CACHE = os.path.join(JOBS, "_cache")
 SETTINGS = os.path.join(ROOT, "studio.json")   # which editing folder to read; stays on this computer
 PORT = int(os.environ.get("ADSTUDIO_PORT", 4310))
-PAGES = {"/": "index.html", "/index.html": "index.html", "/live.js": "live.js", "/crew.js": "crew.js", "/transitions.js": "transitions.js", "/sounds.js": "sounds.js", "/voice.js": "voice.js",
+PAGES = {"/": "index.html", "/index.html": "index.html", "/live.js": "live.js", "/crew.js": "crew.js", "/transitions.js": "transitions.js", "/sounds.js": "sounds.js", "/voice.js": "voice.js", "/design.js": "design.js", "/style.js": "style.js",
           "/live.css": "live.css"}
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css",
          ".mp4": "video/mp4", ".jpg": "image/jpeg", ".wav": "audio/wav", ".flac": "audio/flac", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".mov": "video/quicktime",
@@ -71,7 +81,7 @@ class Job:
     def run(self, src, opts):
         with open(os.path.join(self.dir, "worker.log"), "w", encoding="utf-8") as log:
             self.proc = subprocess.Popen(
-                [sys.executable, "-u", os.path.join(ROOT, "worker.py"), src, self.dir, "--opts", json.dumps(opts)],
+                [PY, "-u", os.path.join(ROOT, "worker.py"), src, self.dir, "--opts", json.dumps(opts)],
                 stdout=subprocess.PIPE, stderr=log, text=True, encoding="utf-8", cwd=self.dir)
             if self.done:  # cancelled while starting
                 self.proc.kill()
@@ -102,7 +112,7 @@ class Ear:
     def _start(self):
         if self.p and self.p.poll() is None:
             return
-        self.p = subprocess.Popen([sys.executable, os.path.join(ROOT, "listen.py")], stdin=subprocess.PIPE,
+        self.p = subprocess.Popen([PY, os.path.join(ROOT, "listen.py")], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8")
         if "ready" not in (self.p.stdout.readline() or ""):
             raise ValueError("The speech model could not start. Run: pip install faster-whisper numpy")
@@ -197,6 +207,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.file(os.path.join(ROOT, PAGES[path]))
         if path == "/api/health":
             return self.reply(200, {"ok": True, "app": "adstudio", "ffmpeg": bool(shutil.which("ffmpeg"))})
+        if path == "/api/brain":
+            return self.reply(200, {"model": brain.model()})
         if path == "/api/live":
             return self.live()
         if path == "/api/edits":
@@ -218,6 +230,9 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/edits/((?:portfolio|product|file)/[\w-]+)(/thumb\.jpg)?", path)
         if m:
             return self.edit(m[1], bool(m[2]))
+        m = re.fullmatch(r"/api/edits/((?:portfolio|product)/[\w-]+)/full", path)
+        if m:
+            return self.full(m[1])
         m = re.fullmatch(r"/api/export/([0-9a-f]{12})/out\.mp4", path)
         if m:
             return self.file(os.path.join(JOBS, "export_" + m[1], "out.mp4"))
@@ -255,6 +270,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": f"Could not read that edit: {e}"})
         sources.update(d["media"])
         self.reply(200, {**d, "media": d["names"]})
+
+    def full(self, key):
+        """The finished render of an edit, if there is one."""
+        try:
+            root = studio()
+            path = renders.Finder(root, CACHE).find(key, edits.load(root, key, CACHE))
+            if not path:
+                return self.reply(200, {"key": None})
+            got = renders.smooth(path, CACHE)
+        except (KeyError, TypeError, OSError, ValueError, ImportError, subprocess.CalledProcessError) as e:
+            return self.reply(200, {"key": None, "error": str(e)})
+        k = "s" + hashlib.sha1(got.encode()).hexdigest()[:14]
+        sources[k] = got
+        self.reply(200, {"key": k, "name": os.path.basename(path)})
 
     def live(self):
         """One long line to the open editor: commands go down, answers come back by POST."""
@@ -304,6 +333,26 @@ class Handler(BaseHTTPRequestHandler):
                     if os.path.exists(path):
                         os.remove(path)
                 return self.reply(200 if "text" in d else 500, d)
+            if u.path in ("/api/brain", "/api/brain/write"):
+                d = self.body()
+                try:
+                    if u.path.endswith("write"):
+                        return self.reply(200, {"text": brain.write(str(d.get("prompt") or ""), d.get("images") or [], bool(d.get("json")))})
+                    return self.reply(200, brain.ask(str(d.get("text") or ""), d.get("project") or {}))
+                except ValueError as e:
+                    return self.reply(400, {"error": str(e)})
+            if u.path == "/api/style":
+                if not int(self.headers.get("Content-Length") or 0):
+                    raise ValueError("empty file")
+                os.makedirs(CACHE, exist_ok=True)
+                path = os.path.join(CACHE, f"sample_{uuid.uuid4().hex}.mp4")
+                try:
+                    self.save_body(path)
+                    d = read_style(path)
+                finally:
+                    if os.path.exists(path):
+                        os.remove(path)
+                return self.reply(400 if "error" in d else 200, d)
             if u.path == "/api/export":
                 self.body()
                 id_ = uuid.uuid4().hex[:12]
@@ -345,7 +394,7 @@ class Handler(BaseHTTPRequestHandler):
         self.save_body(os.path.join(folder, name))
         if name != "items.json":
             return self.reply(200, {"ok": True})
-        p = subprocess.run([sys.executable, os.path.join(ROOT, "render.py"), folder], capture_output=True,
+        p = subprocess.run([PY, os.path.join(ROOT, "render.py"), folder], capture_output=True,
                            text=True, encoding="utf-8", errors="replace")
         for f in os.listdir(folder):
             if f != "out.mp4":
@@ -369,7 +418,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, {"id": id_})
 
     def relay(self, d):
-        slow = d.get("tool") == "open_edit"
+        slow = d.get("tool") in ("open_edit", "copy_style")
         if slow and (d.get("args") or {}).get("path"):
             e = edits.from_file(d["args"]["path"])
             key = "file/" + re.sub(r"\W+", "-", e.name).strip("-")[:60]
@@ -400,6 +449,14 @@ class Handler(BaseHTTPRequestHandler):
             answers.pop(id_, None)
 
 
+def read_style(path):
+    p = subprocess.run([PY, os.path.join(ROOT, "style.py"), path], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:
+        return json.loads(p.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {"error": "Reading a style needs: pip install rapidocr-onnxruntime opencv-python"}
+
+
 def tool(name, args):
     req = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/command",
                                  json.dumps({"tool": name, "args": json.loads(args)}).encode(),
@@ -418,6 +475,18 @@ def shortcut(what, arg):
         return tool("changes", "{}")
     if what == "export":
         return tool("export", json.dumps({"quality": 720 if "720" in arg else 1080}))
+    if what == "brain":
+        have = brain.model()
+        if have:
+            return print("AI chat is ready with", have)
+        exe = shutil.which("ollama")
+        if not exe:
+            sys.exit("AI chat needs Ollama: https://ollama.com/download . Install it, then run this again.")
+        print(f"Downloading {brain.MODEL} (about 3.3 GB, once). It runs only on this computer.")
+        sys.exit(subprocess.run([exe, "pull", brain.MODEL]).returncode)
+    if what == "style":
+        d = read_style(os.path.abspath(arg))
+        return sys.exit("error: " + d["error"]) if "error" in d else tool("copy_style", json.dumps({"style": d}))
     if what == "open" and arg.endswith(".json"):
         return tool("open_edit", json.dumps({"path": os.path.abspath(arg)}))
     root = studio()
@@ -434,21 +503,54 @@ def shortcut(what, arg):
     tool("open_edit", json.dumps({"key": x["key"]}))
 
 
+def make_icon():
+    """A desktop icon that starts AdStudio without a black window."""
+    if os.name != "nt":
+        sys.exit("The desktop icon is for Windows. Start AdStudio with: python adstudio.py")
+    exe = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    env = {**os.environ, "AS_EXE": exe if os.path.isfile(exe) else sys.executable, "AS_DIR": ROOT}
+    ps = ("$d=[Environment]::GetFolderPath('Desktop');$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'AdStudio.lnk'));"
+          "$s.TargetPath=$env:AS_EXE;$s.Arguments='\"'+(Join-Path $env:AS_DIR 'adstudio.py')+'\"';$s.WorkingDirectory=$env:AS_DIR;"
+          "$s.IconLocation=(Join-Path $env:AS_DIR 'adstudio.ico');$s.Description='AdStudio video editor';$s.Save();$s.FullName")
+    p = subprocess.run(["powershell", "-NoProfile", "-Command", ps], env=env, capture_output=True, text=True)
+    if p.returncode or not p.stdout.strip():
+        sys.exit("error: the icon could not be made. " + p.stderr.strip()[:200])
+    print("Done. Double-click AdStudio on your desktop:", p.stdout.strip())
+
+
 def main():
+    if sys.stdout is None:   # started from the desktop icon: there is no window to print to
+        os.makedirs(JOBS, exist_ok=True)
+        sys.stdout = sys.stderr = open(os.path.join(JOBS, "adstudio.log"), "w", encoding="utf-8", buffering=1)
     sys.stdout.reconfigure(encoding="utf-8")
+    if sys.argv[1:2] == ["icon"]:
+        return make_icon()
     if len(sys.argv) > 2 and sys.argv[1] == "tool":
         # "-" reads the JSON from stdin (easier quoting on Windows)
         raw = sys.argv[3] if len(sys.argv) > 3 else "{}"
         return tool(sys.argv[2], sys.stdin.read() if raw == "-" else raw)
-    if len(sys.argv) > 1 and sys.argv[1] in ("edits", "open", "changes", "export"):
+    if len(sys.argv) > 1 and sys.argv[1] in ("edits", "open", "changes", "export", "style", "brain"):
         return shortcut(sys.argv[1], " ".join(sys.argv[2:]))
     if not shutil.which("ffmpeg"):
         sys.exit("FFmpeg is missing. Install it with: winget install Gyan.FFmpeg")
     os.makedirs(JOBS, exist_ok=True)
     ThreadingHTTPServer.daemon_threads = True
     ThreadingHTTPServer.allow_reuse_address = False
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     url = f"http://127.0.0.1:{PORT}"
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    except OSError:   # already running: a second click on the icon just opens the page
+        try:
+            with urllib.request.urlopen(url + "/api/health", timeout=5) as r:
+                ours = json.load(r).get("app") == "adstudio"
+        except (OSError, ValueError):
+            ours = False
+        if not ours:
+            sys.exit(f"Port {PORT} is used by another program. Set ADSTUDIO_PORT to another number.")
+        print("AdStudio is already running at", url)
+        if "--no-open" not in sys.argv:
+            webbrowser.open(url)
+        return
     print("AdStudio is running at", url, flush=True)
     if "--no-open" not in sys.argv:
         threading.Timer(0.5, webbrowser.open, [url]).start()

@@ -7,11 +7,11 @@ A video editor for ads and short-form video, laid out like the desktop editors y
 You need Python 3.10+, FFmpeg, and Chrome or Edge.
 
 ```
-pip install faster-whisper numpy
-python adstudio.py
+pip install faster-whisper numpy rapidocr-onnxruntime opencv-python
+python adstudio.py icon      puts an AdStudio icon on your desktop (Windows)
 ```
 
-The editor opens at http://localhost:4310. The first AI edit downloads the speech model once.
+Double-click the icon and the editor opens at http://localhost:4310. Without the icon, run `python adstudio.py`. The first AI edit downloads the speech model once.
 
 You can also open `index.html` directly. The editor works, but AI edit, My edits, My music and the frame-exact export need `adstudio.py`.
 
@@ -31,13 +31,29 @@ Press **Voice** (or the V key) and say the edit in Taglish or English. AI cursor
 
 "G na yan" or "download" exports the video and saves it by itself. If one step was not understood, it does not export, so you can fix it first. Ctrl+Z undoes a voice edit. Your voice is turned into text on your own computer and the recording is deleted right after.
 
-It knows transitions, filters, captions, titles, music, sound effects, volume, speed, split, delete, duplicate, zoom, aspect ratio, undo, play and "open <edit name>". For bigger requests, use Claude Code (below).
+It knows transitions, filters, captions, titles, music, sound effects, volume, speed, split, delete, duplicate, zoom, aspect ratio, undo, play and "open <edit name>".
+
+### Free AI chat
+
+For requests in your own words, like "gawin mong mas energetic yung simula", set up the AI chat once:
+
+```
+python adstudio.py brain
+```
+
+It needs [Ollama](https://ollama.com/download) and downloads one model (about 3.3 GB). It runs on your computer, costs nothing and sends nothing online. It also runs **Write ideas** and **Review my video**. The AI can only choose from a fixed list of edits: it never deletes every clip, and it exports only when you say so. For bigger work, use Claude Code (below).
+
+## Copy a style
+
+In the **AI edit** tab, choose a sample video you like. AdStudio reads its cut speed, caption look, title and colours, then puts that style on your open edit. The sample's clips, words and music are never used. Your last 12 styles stay as buttons.
 
 ## My edits
 
 Finished automated edits made with [editor-skills](https://github.com/Reodelbasalan/editor-skills) open as real timelines: clips, captions, titles, voice-over, music and sound effects, each one movable. AdStudio looks for the editing folder on your Desktop or in Documents (the one with `projects` and `reels` inside), or you can paste its path in the **My edits** tab. The original files are only read, never changed.
 
-Designed cards, stickers and motion graphics open as simple editable text and pictures. To keep the full design, revise here, then let Claude Code read `python adstudio.py changes` and render again with the original engine.
+An edit opens with its **full design**: the picture is the finished render, and the real parts are underneath. AdStudio finds the render by its file name, or by its voice-over in `FINAL OUTPUTS`. Move or trim a shot and it keeps its design. Change something inside a shot and only that shot switches to its editable parts, where designed cards and motion graphics are simple text and pictures. New text and stickers go on top of the design. The **Full design** button under the player switches between the two.
+
+To change words inside a designed card and keep its look, revise here, then let Claude Code read `python adstudio.py changes` and render again with the original engine.
 
 ## Work with Claude Code
 
@@ -48,6 +64,7 @@ python adstudio.py edits collagen       list finished edits (the word is optiona
 python adstudio.py open <ID>            open one on the timeline
 python adstudio.py open my-edit.json    open an edit from another engine
 python adstudio.py changes              what you revised since opening it
+python adstudio.py style sample.mp4     copy the style of a sample video onto the open edit
 python adstudio.py export               export the open timeline and save it
 python adstudio.py tool get_project     read the open timeline
 ```
@@ -81,7 +98,7 @@ Lanes: `main`, `ov` (overlay), `t1` and `t2` (text), `a1` and `a2` (audio), `fx`
 - **Aspect ratios:** 9:16, 16:9, 1:1, 4:5 and 3:4, with a blurred or solid background.
 - **Export:** MP4 (H.264) at 720p or 1080p.
 - **Auto-save:** the project is saved in the browser (localStorage and IndexedDB).
-- **AI writer:** the hook and hashtag writer and the video review only work when the page is opened as a Claude artifact.
+- **AI writer:** hooks, captions, hashtags and a review of your video, with the free AI chat.
 
 ## Keyboard shortcuts
 

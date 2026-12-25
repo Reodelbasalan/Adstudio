@@ -105,10 +105,47 @@ async function openByName(q){const d=await(await fetch("/api/edits")).json(),w=q
 const START="(?:i-?|mag-?)?(?:download|export|save|add|undo|delete|remove|lagyan|lakihan|liitan|laksan|lakasan|hinaan|tanggalin|alisin|burahin|gawin|gawing|pabilisin|pabagalin|hatiin|split|make|change|put|palitan|play)\\b";
 const pieces=t=>t.split(new RegExp(`\\s*(?:\\b(?:and then|at saka|tapos|then|saka|pagkatapos)\\b|[.;!?]+(?:\\s+|$)|,\\s*(?=${START})|\\b(?:and|at)\\s+(?=${START}))[\\s,]*`,"i")).map(x=>x.trim()).filter(x=>x.replace(/\W/g,"").length>1&&!/^(na|mo|okay|ok|sige|bro|please|yan|yun)$/i.test(x));
 
+/* ---------- free-form requests: a small AI on this computer picks from a fixed list of edits ---------- */
+function brief4ai(){const r=n=>+n.toFixed(1),line=i=>`${r(i.start)}s ${i.text.replace(/\s+/g," ")}`;
+  return{length:r(total()),aspect:P.aspect,playhead:r(T),clips:mainClips().slice(0,80).map((c,i)=>`${i+1}: ${r(c.start)}-${r(c.start+c.dur)}s${c.preset!=="none"?" filter "+c.preset:""}`),
+    captions:captions().sort((a,b)=>a.start-b.start).slice(0,140).map(line),titles:titles().slice(0,12).map(line),music:music().length>0,sounds:sounds().length}}
+function action(a){const v=String(a.value||"").toLowerCase().trim(),n=x=>Number.isFinite(+x)?+x:null,c=()=>{const all=clips(),k=(a.clips||[]).map(Number);if(!k.length)return all;const l=mainClips().filter((_,i)=>k.includes(i+1)).filter(live);if(!l.length)throw new Error("Clip "+k.join(", ")+" is not there");return l};
+  const drop=l=>{const ids=new Set(l.map(i=>i.id));P.items=P.items.filter(i=>!ids.has(i.id)&&!ids.has(i.forTrans))};
+  const kinds={captions,titles,music,sounds,voice:talk};
+  switch(a.do){
+  case"caption_style":case"title_style":{const cap=a.do==="caption_style",col=COLORS[v]||(/^#[0-9a-f]{6}$/.test(v)?v:null);if(!col&&!a.size&&!a.position)throw new Error("I do not know the colour “"+v+"”");
+    return{who:cap?"caption":"title",say:[col&&v,a.size,a.position].filter(Boolean).join(", "),go:()=>{for(const i of need((cap?captions:titles)(),cap?"captions":"title")){if(col)i.color=col;if(a.size)i.size=clamp(i.size*(a.size==="bigger"?1.2:1/1.2),12,240);if(a.position)i.y=clamp(i.y+(a.position==="higher"?-.1:.1),.06,.94)}}}}
+  case"add_title":{const t=String(a.text||"").trim();if(!t)throw new Error("The title has no words");const at=clamp(n(a.at)??0,0,Math.max(0,total()-.5));return{who:"title",say:"new title",go:()=>{P.items.push(newTextItem(at,"title",{text:t.slice(0,120),lane:"t2",dur:Math.min(clamp(n(a.amount)||3,.8,10),total()-at),y:.25,size:t.length>28?64:84}))}}}
+  case"edit_text":{const f=String(a.find||"").trim(),t=String(a.text||"").trim();if(!f)throw new Error("I need the words to fix");return{who:"caption",say:"fixing text",go:()=>{const re=new RegExp(f.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"gi"),l=P.items.filter(i=>i.kind==="text"&&live(i)&&i.text.search(re)>=0);for(const i of need(l,"text with “"+f+"”"))i.text=i.text.replace(re,()=>t)}}}
+  case"filter":{const k=PRESETS[v]?v:FILTER_ALIAS[v];if(!k)throw new Error("There is no “"+v+"” filter");return{who:"clip",say:PRESETS[k].n+" filter",go:()=>{for(const i of c())i.preset=k}}}
+  case"transition":{const k=PAIR_ALIAS[v]||v;if(k!=="none"&&!PAIR[k])throw new Error("There is no “"+v+"” transition");return{who:"clip",say:k==="none"?"no transitions":PAIR[k].label,go:async()=>{const l=c().filter(i=>i!==mainClips()[0]&&(k==="none"||pairA(i)));
+      if(k==="none"){for(const i of l){i.transIn=i.transOut="none";P.items=P.items.filter(x=>x.forTrans!==i.id)}return}need(l,"cut between two clips");for(const i of l){i.transIn="x:"+k;i.transDur=Math.min(.5,i.dur*.6)}renderAll();for(const i of l)await transSound(i)}}}
+  case"zoom":return{who:"angle",say:v==="out"?"pull out":"push in",go:()=>{for(const i of c())i.cam={...i.cam,k:v==="out"?"out":"in"}}};
+  case"speed":{const x=clamp(n(a.amount)||1,.25,4);return{who:"clip",say:x+"x",go:()=>{for(const i of need(c().filter(i=>i.kind==="video"),"video clip"))applyChanges(i,{speed:x})}}}
+  case"remove_clips":return{who:"cut",say:"removing",go:()=>{const l=c();if(!(a.clips||[]).length||l.length>=mainClips().length)throw new Error("That would remove every clip, so I left them");drop(l)}};
+  case"cut_time":{const x=n(a.at),y=n(a.to);if(x==null||!(y>x+.05))throw new Error("I need where the cut starts and ends");return{who:"cut",say:"cut "+(y-x).toFixed(1)+"s",go:()=>{if(y-x>total()*.9)throw new Error("That would remove almost everything, so I left it");
+      for(const t of[x,y]){const i=clips().find(q=>t>q.start+.05&&t<q.start+q.dur-.05);if(i)splitItem(i,t)}drop(need(clips().filter(i=>i.start>=x-.06&&i.start+i.dur<=y+.06),"clip in that part"))}}}
+  case"remove":{if(v==="transitions")return action({do:"transition",value:"none"});if(!kinds[v]||v==="voice")throw new Error("I can not remove “"+v+"”");return{who:v==="captions"?"caption":v==="titles"?"title":"sound",say:"removing "+v,go:()=>drop(need(kinds[v](),v))}}
+  case"volume":{if(!kinds[v])throw new Error("Volume of what?");const x=n(a.amount)??1;return{who:"sound",say:v+" "+(x>1?"louder":"softer"),go:()=>{for(const i of need(kinds[v](),v)){i.muted=x===0;if(x)i.volume=clamp((i.volume||.1)*x,0,2)}}}}
+  case"add_music":return{who:"sound",say:"adding music",go:()=>addMusic(" "+v+" ")};
+  case"add_sound":return{who:"sound",say:"adding "+v,go:async()=>{const keep=T;if(n(a.at)!=null)seek(+a.at);try{await addSfx(norm(v))}finally{seek(keep)}}};
+  case"aspect":if(!ASPECTS[v])throw new Error("There is no “"+v+"” size");return{who:"ai",say:v,go:()=>{P.aspect=v;applyAspect()}};
+  case"export":return{download:1080}}
+  throw new Error("I can not do “"+a.do+"”")}
+async function think(text){const r=await fetch("/api/brain",{method:"POST",headers:{...H,"Content-Type":"application/json"},body:JSON.stringify({text,project:brief4ai()})}),d=await r.json();
+  if(!r.ok)throw new Error(d.error);return{reply:d.reply,steps:d.actions.map(a=>{try{return{p:a.do.replace(/_/g," "),...action(a)}}catch(e){return{p:a.do,error:e.message}}})}}
+const H={"X-AdStudio":"1"};
+
 let busy=false;
 async function run(text,onStep=()=>{}){if(busy||exporting||document.querySelector(".live"))throw new Error("AdStudio is busy");busy=true;
-  try{const ctx={},parts=pieces(text),steps=parts.map(p=>{try{return{p,...(understand(p,ctx)||{error:"I did not get “"+p+"”"})}}catch(e){return{p,error:e.message}}});
+  try{let reply="";const ctx={},parts=pieces(text);let steps=parts.map(p=>{try{return{p,...(understand(p,ctx)||{unknown:true,error:"I did not get “"+p+"”"})}}catch(e){return{p,error:e.message}}});
     if(!steps.length)throw new Error("I did not hear a command");
+    if(steps.some(s=>s.unknown)){const said=[{ok:true,text:"Thinking about it"}];onStep(said);
+      try{const t=await think(text);reply=t.reply;steps=t.steps;
+        /* "huwag muna" always wins, and only the person's own words may start the export */
+        if(!parts.some(p=>{const u=understand(p,{});return u&&u.download}))steps=steps.filter(s=>!s.download);
+        if(!steps.length)return[{ok:false,text:reply||"I could not find an edit for that"}]}
+      catch(e){if(e.message!=="no model")throw e;for(const s of steps)if(s.unknown)s.error+=". Free-form requests need the AI chat: run “python adstudio.py brain” once"}}
     pause();const before=snapP(),out=[];let pushed=false,bad=0;
     for(const st of steps){if(st.error||!st.go){if(st.error){bad++;out.push({ok:false,text:st.error});onStep(out)}continue}
       const was=crew.snap();
@@ -119,11 +156,12 @@ async function run(text,onStep=()=>{}){if(busy||exporting||document.querySelecto
     const d=steps.find(s=>s.download);
     if(d){if(bad)out.push({ok:false,text:"Not downloaded yet, because a step above did not work"});
       else{const b=$("#exportBtn").getBoundingClientRect();crew.to("ai",b.left+b.width/2,b.top+b.height/2,"download");await new Promise(r=>setTimeout(r,700));openExport();if($("#exportModal").hidden)out.push({ok:false,text:"There is nothing to export yet"});else{exportRes=d.download;startExport();out.push({ok:true,text:"Exporting. The video downloads by itself when it is done."})}}onStep(out)}
+    if(reply&&out.every(x=>x.ok))out.push({ok:true,text:reply});
     return out}
   finally{busy=false}}
 
 /* ---------- microphone ---------- */
-let mic=null;const H={"X-AdStudio":"1"};
+let mic=null;
 const HINTS=["Lagyan ng whip transition lahat ng clips","Gawing yellow yung captions tapos lakihan mo","Tanggalin yung second clip","Hinaan yung music tapos i-download mo na"];
 function panel(){let p=$("#vox");if(!p){p=document.createElement("div");p.id="vox";p.className="vox";p.setAttribute("role","status");document.body.appendChild(p);p.addEventListener("click",e=>{if(e.target.closest("[data-x]")){stop(true);p.remove()}else if(e.target.closest("[data-again]"))listen()})}return p}
 function show(title,body="",level=false){const p=panel();p.innerHTML=`<div class="voxh">${level?'<span class="lvl" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>':""}<b>${esc(title)}</b>${level?"":'<button data-again="1" class="btn sm">Speak again</button>'}<button data-x="1" class="ib" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>${body}`}
